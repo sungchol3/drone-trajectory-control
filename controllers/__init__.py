@@ -6,6 +6,7 @@ from controllers.geometric_controller import GeometricSE3Controller
 from controllers.zem_zev_controller import ZEMZEVController
 from controllers.nmpc_casadi_model import CasADiNMPCModel, NMPCConfig
 from controllers.nmpc_controller import NMPCController
+from controllers.rl_controller import RLFlightController
 
 __all__ = [
     "BaseController",
@@ -15,5 +16,6 @@ __all__ = [
     "ZEMZEVController",
     "CasADiNMPCModel",
     "NMPCConfig",
-    "NMPCController"
+    "NMPCController",
+    "RLFlightController"
 ]

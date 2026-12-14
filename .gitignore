@@ -38,7 +38,9 @@ Thumbs.db
 results/*.png
 results/*.mp4
 results/*.gif
+results/*.json
 !results/.gitkeep
+models/tqc_final.zip
 
 # Build / Distribution
 build/

@@ -77,10 +77,37 @@ class Quadrotor6DOF:
             float(drag.get('dz', 0.1))
         ]).astype(np.float64)
 
+        # Store nominal parameters for Domain Randomization reset
+        self.nominal_mass: float = self.mass
+        self.nominal_D_v: np.ndarray = self.D_v.copy()
+
         # Internal state
         self.state: np.ndarray = np.zeros(13, dtype=np.float64)
         self.time: float = 0.0
         self.contact_ground: bool = False
+
+    def set_physical_params(
+        self,
+        mass: Optional[float] = None,
+        drag: Optional[np.ndarray] = None
+    ) -> None:
+        """
+        Overrides physical parameters at runtime for Domain Randomization
+        (e.g., payload mass variation, mid-flight payload drop, drag uncertainty).
+        """
+        if mass is not None:
+            self.mass = max(1.0, float(mass))
+        if drag is not None:
+            drag_arr = np.asarray(drag, dtype=np.float64)
+            if drag_arr.ndim == 1 and drag_arr.shape[0] == 3:
+                self.D_v = np.diag(drag_arr)
+            elif drag_arr.shape == (3, 3):
+                self.D_v = drag_arr.copy()
+
+    def reset_nominal_params(self) -> None:
+        """Restores mass and aerodynamic drag to nominal YAML values."""
+        self.mass = self.nominal_mass
+        self.D_v = self.nominal_D_v.copy()
 
     @staticmethod
     def quat_to_rot_matrix(q: np.ndarray) -> np.ndarray:
@@ -150,11 +177,18 @@ class Quadrotor6DOF:
         self.contact_ground = False
         return self.get_state_dict()
 
-    def dynamics(self, t: float, x: np.ndarray, u: np.ndarray) -> np.ndarray:
+    def dynamics(
+        self,
+        t: float,
+        x: np.ndarray,
+        u: np.ndarray,
+        external_force: Optional[np.ndarray] = None
+    ) -> np.ndarray:
         """
         Calculates state derivative dx/dt for given state x and control u.
         x: [p(3), v(3), q(4), omega(3)]
         u: [T, tau_x, tau_y, tau_z]
+        external_force: Optional 3D inertial wind/disturbance force [Fx, Fy, Fz] [N]
         """
         p = x[0:3]
         v = x[3:6]
@@ -176,7 +210,10 @@ class Quadrotor6DOF:
         # Body thrust vector along +Z_B: f_B = [0, 0, T]^T
         thrust_inertial = R_WB @ np.array([0.0, 0.0, T], dtype=np.float64)
         drag_force = self.D_v @ v
-        v_dot = self.g_vec + (thrust_inertial - drag_force) / self.mass
+        if external_force is not None:
+            v_dot = self.g_vec + (thrust_inertial - drag_force + external_force) / self.mass
+        else:
+            v_dot = self.g_vec + (thrust_inertial - drag_force) / self.mass
 
         # 3. Rotational kinematics
         q_dot = self.quat_derivative(q_norm, omega)
@@ -192,18 +229,24 @@ class Quadrotor6DOF:
         dx[10:13] = omega_dot
         return dx
 
-    def step(self, u: np.ndarray, dt: float) -> Tuple[Dict[str, np.ndarray], bool, dict]:
+    def step(
+        self,
+        u: np.ndarray,
+        dt: float,
+        external_force: Optional[np.ndarray] = None
+    ) -> Tuple[Dict[str, np.ndarray], bool, dict]:
         """
         Executes a single numerical integration step using 4th-Order Runge-Kutta (RK4).
         """
         x = self.state
         t = self.time
+        f_ext = np.asarray(external_force, dtype=np.float64) if external_force is not None else None
 
         # RK4 Integration stages
-        k1 = self.dynamics(t, x, u)
-        k2 = self.dynamics(t + 0.5 * dt, x + 0.5 * dt * k1, u)
-        k3 = self.dynamics(t + 0.5 * dt, x + 0.5 * dt * k2, u)
-        k4 = self.dynamics(t + dt, x + dt * k3, u)
+        k1 = self.dynamics(t, x, u, f_ext)
+        k2 = self.dynamics(t + 0.5 * dt, x + 0.5 * dt * k1, u, f_ext)
+        k3 = self.dynamics(t + 0.5 * dt, x + 0.5 * dt * k2, u, f_ext)
+        k4 = self.dynamics(t + dt, x + dt * k3, u, f_ext)
 
         x_next = x + (dt / 6.0) * (k1 + 2.0 * k2 + 2.0 * k3 + k4)
 
